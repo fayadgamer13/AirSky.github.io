@@ -1,3 +1,11 @@
+// --- Shared helpers ---
+function safeJSON(raw, fallback) {
+    try { const v = JSON.parse(raw); return v == null ? fallback : v; } catch (e) { return fallback; }
+}
+function escapeHTML(str) {
+    return String(str).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+
 document.addEventListener('DOMContentLoaded', () => {
     // --- 1. NAVIGATION & CORE VARIABLES ---
     const sideNav = document.getElementById('side-nav');
@@ -49,11 +57,11 @@ document.addEventListener('DOMContentLoaded', () => {
     window.openGame = (url, gameTitle = "Game") => {
         if (!downloadDialog) return;
 
-        downloadDialog.showModal();
+        
         let progress = 0;
         
         const interval = setInterval(() => {
-            progress += Math.random() * 25;
+            progress = 100;
             const displayProgress = Math.min(Math.round(progress), 100);
             
             if (progressBar) progressBar.style.width = displayProgress + '%';
@@ -90,7 +98,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 }
                 addXP(15);
             }
-        }, 300);
+        }, 0);
     };
 
     // Watch for image loading errors globally
@@ -133,6 +141,14 @@ document.addEventListener('DOMContentLoaded', () => {
             }
 
             card.style.position = 'relative';
+            card.setAttribute('role', 'button');
+            card.setAttribute('tabindex', '0');
+            if (!card._kbBound) {
+                card._kbBound = true;
+                card.addEventListener('keydown', (e) => {
+                    if ((e.key === 'Enter' || e.key === ' ') && e.target === card) { e.preventDefault(); card.click(); }
+                });
+            }
 
             const clickHandler = (e) => {
                 if (e.target.closest('.card-management-controls')) return;
@@ -143,18 +159,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
                 if (!url) return; 
 
-                if (localStorage.getItem('hub_cloak') === 'true') {
-                    const win = window.open();
-                    if (win) {
-                        win.document.body.style.margin = '0';
-                        win.document.body.style.height = '100vh';
-                        win.document.body.style.overflow = 'hidden';
-                        win.document.body.innerHTML = `<iframe src="${url}" style="width:100%; height:100%; border:none;" allow="autoplay; fullscreen; gamepad; pointer-lock; accelerometer; gyroscope;" allowfullscreen="true"></iframe>`;
-                        win.document.title = "Google Drive";
-                    }
-                } else {
-                    window.openGame(url, gameTitle);
-                }
+                window.openGame(url, gameTitle);
             };
 
             card.removeEventListener('click', card._currentHandler);
@@ -191,6 +196,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     <select class="folder-select-dropdown" style="background: var(--input-bg); color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 4px; font-size: 0.75rem; cursor: pointer; outline: none; width: 110px;">
                         ${optionsHtml}
                     </select>
+                    <button class="fav-card-btn" style="background: var(--input-bg); color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 4px; font-size: 0.75rem; width: 100%; margin-bottom: 4px; cursor: pointer;">${(safeJSON(localStorage.getItem('airsky_favs'), []).indexOf(card.getAttribute('data-url')) > -1) ? '★ Remove favorite' : '☆ Add to favorites'}</button>
                     <button class="hide-card-btn" style="background: rgba(255,68,68,0.15); color: #ff4444; border: 1px solid rgba(255,68,68,0.3); border-radius: 6px; padding: 4px; font-size: 0.75rem; width: 100%; text-align: center; cursor: pointer;">✕ Hide Game</button>
                 `;
 
@@ -202,6 +208,16 @@ document.addEventListener('DOMContentLoaded', () => {
                         GameManagement.addGameToFolder(gameId, targetFolder);
                         controls.style.display = 'none';
                     }
+                });
+
+                const favBtn = controls.querySelector('.fav-card-btn');
+                favBtn.addEventListener('click', () => {
+                    const u = card.getAttribute('data-url'), list = safeJSON(localStorage.getItem('airsky_favs'), []), i = list.indexOf(u);
+                    if (i > -1) list.splice(i, 1); else list.push(u);
+                    localStorage.setItem('airsky_favs', JSON.stringify(list));
+                    controls.style.display = 'none';
+                    if (typeof showToast === 'function') showToast(i > -1 ? 'Removed from favorites' : 'Added to favorites');
+                    if (window.renderHome) window.renderHome();
                 });
 
                 const hideBtn = controls.querySelector('.hide-card-btn');
@@ -269,14 +285,26 @@ document.addEventListener('DOMContentLoaded', () => {
     const searchInput = document.getElementById('game-search');
     if (searchInput) {
         searchInput.addEventListener('input', () => {
-            const filter = searchInput.value.toLowerCase();
+            const filter = searchInput.value.trim().toLowerCase();
+            let visible = 0;
             document.querySelectorAll('.games-grid:not(#folder-games-grid) .game-card').forEach(card => {
                 const titleEl = card.querySelector('p, h3');
                 if (titleEl) {
                     const title = titleEl.textContent.toLowerCase();
-                    card.style.display = title.includes(filter) ? "flex" : "none";
+                    const show = title.includes(filter);
+                    card.style.display = show ? "flex" : "none";
+                    if (show) visible++;
                 }
             });
+            let empty = document.getElementById('no-results');
+            if (!empty) {
+                empty = document.createElement('p');
+                empty.id = 'no-results';
+                empty.setAttribute('role', 'status');
+                const grid = document.querySelector('#games-section > .games-grid');
+                if (grid) grid.after(empty);
+            }
+            empty.textContent = (filter && visible === 0) ? `No games match "${searchInput.value.trim()}".` : '';
         });
     }
 
@@ -284,7 +312,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const modal = document.getElementById('settings-modal');
     const avatarUpload = document.getElementById('avatar-upload');
     const importBtn = document.getElementById('import-btn');
-    const avatarPreview = document.getElementById('profile-avatar');
+    const avatarPreview = document.getElementById('main-avatar-btn');
     const avatarInput = document.getElementById('avatar-input');
     
     const cursorUpload = document.getElementById('cursor-upload');
@@ -334,8 +362,22 @@ document.addEventListener('DOMContentLoaded', () => {
             if (file) {
                 const reader = new FileReader();
                 reader.onload = (event) => {
-                    if (avatarInput) avatarInput.value = event.target.result;
-                    if (avatarPreview) avatarPreview.src = event.target.result;
+                    // shrink to 256px so it always fits in localStorage, then save + show it right away
+                    const img = new Image();
+                    img.onload = () => {
+                        const k = Math.min(1, 256 / Math.max(img.width, img.height));
+                        const c = document.createElement('canvas');
+                        c.width = Math.max(1, Math.round(img.width * k)); c.height = Math.max(1, Math.round(img.height * k));
+                        c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+                        const data = c.toDataURL('image/jpeg', 0.85);
+                        try { localStorage.setItem('hub_avatar', data); } catch (err) { if (typeof showToast === 'function') showToast('Not enough storage space for that picture'); return; }
+                        if (avatarInput) avatarInput.value = data;
+                        if (avatarPreview) avatarPreview.src = data;
+                        ['display-avatar', 'pp-avatar', 'store-avatar'].forEach(id => { const el = document.getElementById(id); if (el) el.src = data; });
+                        if (typeof showToast === 'function') showToast('Profile picture updated');
+                    };
+                    img.onerror = () => { if (typeof showToast === 'function') showToast('Could not use that image'); };
+                    img.src = event.target.result;
                 };
                 reader.readAsDataURL(file);
             }
@@ -463,7 +505,9 @@ document.addEventListener('DOMContentLoaded', () => {
                 const data = JSON.parse(e.target.result);
                 if (typeof data === 'object' && data !== null) {
                     if (confirm("Importing this backup will overwrite your current settings and progress. Continue?")) {
+                        const allowed = /^(hub_|airsky_|unlocked_cursors$|disableShuffle$|cardBorderPreset$)/;
                         Object.keys(data).forEach(key => {
+                            if (!allowed.test(key) || typeof data[key] !== 'string') return;
                             localStorage.setItem(key, data[key]);
                         });
                         alert("Data imported successfully! AirSky will now reload.");
@@ -533,7 +577,7 @@ document.addEventListener('DOMContentLoaded', () => {
             }
             if (avatarData && avatarPreview) {
                 avatarPreview.src = avatarData;
-                localStorage.setItem('hub_avatar', avatarData);
+                try { localStorage.setItem('hub_avatar', avatarData); } catch (err) {}
             }
             if (cursorData) {
                 localStorage.setItem('hub_cursor', cursorData);
@@ -566,7 +610,8 @@ document.addEventListener('DOMContentLoaded', () => {
         const toast = document.createElement('div');
         toast.className = 'toast';
         toast.style.cssText = 'background: rgba(0,0,0,0.85); color: #fff; padding: 10px 18px; border-radius: 8px; font-size: 0.9rem; box-shadow: 0 4px 12px rgba(0,0,0,0.2); transition: opacity 0.3s ease;';
-        toast.innerHTML = `<span>🔔</span> <span>${message}</span>`;
+        toast.setAttribute('role', 'status');
+        toast.textContent = '🔔 ' + message;
         container.appendChild(toast);
         
         setTimeout(() => {
@@ -895,7 +940,7 @@ window.GameManagement = {
     STORAGE_KEY: 'airsky_hidden_games',
 
     getHiddenGames() {
-        return JSON.parse(localStorage.getItem(this.STORAGE_KEY)) || [];
+        return safeJSON(localStorage.getItem(this.STORAGE_KEY), []);
     },
 
     saveHiddenGames(hiddenGames) {
@@ -903,7 +948,7 @@ window.GameManagement = {
     },
 
     getFolders() {
-        return JSON.parse(localStorage.getItem('airsky_folders')) || {};
+        return safeJSON(localStorage.getItem('airsky_folders'), {});
     },
 
     hideGame(gameId) {
@@ -967,7 +1012,7 @@ window.GameManagement = {
             const itemRow = document.createElement('div');
             itemRow.style.cssText = 'display: flex; justify-content: space-between; align-items: center; padding: 6px 10px; background: var(--card, #1e1e1e); border: 1px solid var(--border, #333); border-radius: 6px; margin-bottom: 6px;';
             itemRow.innerHTML = `
-                <span style="font-size: 0.85rem; color: var(--text, #fff);">${title}</span>
+                <span style="font-size: 0.85rem; color: var(--text, #fff);">${escapeHTML(title)}</span>
                 <button class="restore-btn" style="background: var(--accent, #007acc); color: #fff; font-weight: bold; border: none; border-radius: 4px; padding: 4px 10px; font-size: 0.75rem; cursor: pointer;">Unhide</button>
             `;
 
@@ -1070,7 +1115,7 @@ window.GameManagement = {
             folderCard.style.cssText = 'cursor: pointer; position: relative;';
             folderCard.innerHTML = `
                 <div class="folder-icon" style="font-size: 3rem; color: var(--accent);">📁</div>
-                <h3>${folderName}</h3>
+                <h3>${escapeHTML(folderName)}</h3>
                 <p style="font-size: 0.8rem; color: var(--text-soft); margin-bottom: 8px;">${folders[folderName].length} Games</p>
                 <button class="tool-btn open-folder-btn" style="width:100%; padding:6px; background: var(--accent); color: #000; font-weight: bold; border-radius: 8px; cursor: pointer;">Open Folder</button>
             `;
@@ -1131,8 +1176,8 @@ window.GameManagement = {
                 subCard.className = 'game-card';
                 subCard.style.cssText = 'position: relative; cursor: pointer; padding: 15px; display: flex; flex-direction: column; align-items: center;';
                 subCard.innerHTML = `
-                    <img src="${imgSrc}" style="width: 80px; height: 80px; border-radius: 15px; object-fit: cover; margin-bottom: 8px;">
-                    <p style="font-size: 0.9rem; margin-bottom: 8px;">${gameTitle}</p>
+                    <img src="${escapeHTML(imgSrc)}" alt="" style="width: 80px; height: 80px; border-radius: 15px; object-fit: cover; margin-bottom: 8px;">
+                    <p style="font-size: 0.9rem; margin-bottom: 8px;">${escapeHTML(gameTitle)}</p>
                     <button class="remove-from-folder-btn" style="background: rgba(255,68,68,0.2); color: #ff4444; font-size: 0.75rem; border-radius: 6px; padding: 4px 8px; width: 100%;">Remove</button>
                 `;
 
@@ -1268,7 +1313,7 @@ function updateStoreUI() {
     const balanceDisplay = document.getElementById('store-xp-balance');
     if (balanceDisplay) balanceDisplay.innerText = currentXP;
 
-    const unlockedCursors = JSON.parse(localStorage.getItem('unlocked_cursors')) || [];
+    const unlockedCursors = safeJSON(localStorage.getItem('unlocked_cursors'), []);
     const activeCursor = localStorage.getItem('hub_cursor');
 
     const storeItems = [
@@ -1311,7 +1356,7 @@ function updateStoreUI() {
 }
 
 function buyCursor(id, cost, assetPath) {
-    let unlockedCursors = JSON.parse(localStorage.getItem('unlocked_cursors')) || [];
+    let unlockedCursors = safeJSON(localStorage.getItem('unlocked_cursors'), []);
     
     if (unlockedCursors.includes(id)) {
         localStorage.setItem('hub_cursor', assetPath);
@@ -1397,3 +1442,12 @@ function randomizeGameElement(elementId) {
     gameElem.style.left = `${randomLeft}px`;
     gameElem.style.top = `${randomTop}px`;
 }
+
+
+// Pause canvas background animation while the tab is hidden (saves CPU/battery)
+document.addEventListener('visibilitychange', () => {
+    const bg = window.BackgroundEngine;
+    if (!bg || bg.currentEffect === 'none') return;
+    if (document.hidden) { if (bg.animationId) cancelAnimationFrame(bg.animationId); }
+    else bg.resetEffect();
+});
